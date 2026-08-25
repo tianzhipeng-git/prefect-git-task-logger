@@ -1,0 +1,22 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "prefect-git-task-logger"
+version = "0.1.0"
+description = "Automatically log git metadata into every Prefect TaskRun without touching flow/task code"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "Apache-2.0" }
+dependencies = [
+    "prefect>=3.8.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/prefect_git_task_logger"]
+
+# Install the auto-bootstrap .pth file at the root of site-packages so that
+# `import prefect_git_task_logger.bootstrap` runs on every Python startup.
+[tool.hatch.build.targets.wheel.force-include]
+"prefect_git_task_logger.pth" = "prefect_git_task_logger.pth"
