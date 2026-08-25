@@ -48,6 +48,12 @@ def install() -> None:
     from prefect.flows import Flow
     from prefect.tasks import Task
 
+    if (
+        getattr(Task.__init__, _INSTALLED_ATTR, False)
+        and getattr(Flow.__init__, _INSTALLED_ATTR, False)
+    ):
+        return  # already patched (install() is idempotent)
+
     version = getattr(prefect, "__version__", "unknown")
     if not _version_supported(version):
         message = (
@@ -63,48 +69,47 @@ def install() -> None:
             file=sys.stderr,
         )
 
-    if getattr(Task.__init__, _INSTALLED_ATTR, False):
-        return  # already patched (install() is idempotent)
-
     from prefect_git_task_logger.hooks import emit_git_metadata, emit_git_metadata_flow
 
-    original_init = Task.__init__
+    if not getattr(Task.__init__, _INSTALLED_ATTR, False):
+        original_init = Task.__init__
 
-    def patched_init(self: Any, *args: Any, **kwargs: Any) -> None:
-        original_init(self, *args, **kwargs)
-        try:
-            hooks = self.on_running_hooks
-            # ``with_options`` reuses the parent hooks list, so membership
-            # checks keep repeated construction from duplicating the hook.
-            if emit_git_metadata not in hooks:
-                hooks.append(emit_git_metadata)
-        except Exception:
-            # Never break Task construction because of the instrumentation.
-            pass
+        def patched_init(self: Any, *args: Any, **kwargs: Any) -> None:
+            original_init(self, *args, **kwargs)
+            try:
+                hooks = self.on_running_hooks
+                # ``with_options`` reuses the parent hooks list, so membership
+                # checks keep repeated construction from duplicating the hook.
+                if emit_git_metadata not in hooks:
+                    hooks.append(emit_git_metadata)
+            except Exception:
+                # Never break Task construction because of the instrumentation.
+                pass
 
-    setattr(patched_init, _INSTALLED_ATTR, True)
-    setattr(patched_init, "__wrapped__", original_init)
-    Task.__init__ = patched_init
+        setattr(patched_init, _INSTALLED_ATTR, True)
+        setattr(patched_init, "__wrapped__", original_init)
+        Task.__init__ = patched_init
 
     # Optional flow-level logging: same official hook machinery on Flow.
     # The hook itself checks PREFECT_GIT_LOG_FLOW_LEVEL at runtime, so the
     # patch is always present but silent unless enabled (covers flows that
     # contain no ``@task`` at all).
-    original_flow_init = Flow.__init__
+    if not getattr(Flow.__init__, _INSTALLED_ATTR, False):
+        original_flow_init = Flow.__init__
 
-    def patched_flow_init(self: Any, *args: Any, **kwargs: Any) -> None:
-        original_flow_init(self, *args, **kwargs)
-        try:
-            hooks = self.on_running_hooks
-            if emit_git_metadata_flow not in hooks:
-                hooks.append(emit_git_metadata_flow)
-        except Exception:
-            # Never break Flow construction because of the instrumentation.
-            pass
+        def patched_flow_init(self: Any, *args: Any, **kwargs: Any) -> None:
+            original_flow_init(self, *args, **kwargs)
+            try:
+                hooks = self.on_running_hooks
+                if emit_git_metadata_flow not in hooks:
+                    hooks.append(emit_git_metadata_flow)
+            except Exception:
+                # Never break Flow construction because of the instrumentation.
+                pass
 
-    setattr(patched_flow_init, _INSTALLED_ATTR, True)
-    setattr(patched_flow_init, "__wrapped__", original_flow_init)
-    Flow.__init__ = patched_flow_init
+        setattr(patched_flow_init, _INSTALLED_ATTR, True)
+        setattr(patched_flow_init, "__wrapped__", original_flow_init)
+        Flow.__init__ = patched_flow_init
 
     print(
         f"prefect-git-task-logger: instrumentation installed (Prefect {version})",

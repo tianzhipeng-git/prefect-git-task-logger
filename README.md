@@ -19,9 +19,9 @@ No imports, no decorators, no hooks, no init calls in business code.
 
 1. The wheel installs a `prefect_git_task_logger.pth` file into
    `site-packages`; Python executes it on every interpreter startup.
-2. The bootstrap registers a lightweight import hook; when `prefect.tasks`
-   is imported, `Task.__init__` (and `Flow.__init__` for the optional
-   flow-level mode) is patched to append an `on_running` hook.
+2. The bootstrap registers a lightweight import hook; when `prefect.tasks` or
+   `prefect.flows` is imported, `Task.__init__` and `Flow.__init__` are patched
+   to append an `on_running` hook.
 3. Prefect's official `call_hooks` runs the hook once the TaskRun is
    Running, inside the TaskRunContext — so `get_run_logger()` attributes the
    log to exactly that TaskRun.

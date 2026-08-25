@@ -6,8 +6,9 @@ line found in ``.pth`` files at interpreter startup, so this module runs in
 every Python process of the environment — including the processes spawned
 by Prefect workers to execute flow runs.
 
-Activation is deferred until ``prefect.tasks`` is actually imported (see
-``_import_hook``) so that processes which never use Prefect pay no cost.
+Activation is deferred until ``prefect.tasks`` or ``prefect.flows`` is actually
+imported (see ``_import_hook``) so that processes which never use Prefect pay no
+cost.
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ def activate() -> None:
     if _is_disabled():
         return
 
-    if "prefect.tasks" in sys.modules:
+    if {"prefect.tasks", "prefect.flows"}.intersection(sys.modules):
         # Prefect is already loaded (e.g. manual activation from tests).
         from prefect_git_task_logger.instrumentation import install
 

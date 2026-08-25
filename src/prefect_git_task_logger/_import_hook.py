@@ -1,10 +1,10 @@
 """Deferred instrumentation via a ``sys.meta_path`` import hook.
 
-When ``prefect.tasks`` is about to be imported for the first time, this
-finder delegates to the real finders, then wraps the returned spec's loader
-so that ``instrumentation.install()`` runs immediately after the module has
-finished executing. This avoids importing prefect at interpreter startup
-(which would slow down every Python process in the environment).
+When ``prefect.tasks`` or ``prefect.flows`` is about to be imported for the
+first time, this finder delegates to the real finders, then wraps the returned
+spec's loader so that ``instrumentation.install()`` runs immediately after the
+module has finished executing. This avoids importing prefect at interpreter
+startup (which would slow down every Python process in the environment).
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import sys
 import types
 from typing import Any, Optional
 
-_TARGET_MODULE = "prefect.tasks"
+_TARGET_MODULES = {"prefect.tasks", "prefect.flows"}
 
 _registered = False
 
@@ -39,8 +39,8 @@ class _PostImportLoader:
         return getattr(self._original, name)
 
 
-class _PrefectTasksFinder:
-    """Meta path finder that intercepts the first import of prefect.tasks."""
+class _PrefectModuleFinder:
+    """Meta path finder that intercepts imports of Prefect task/flow modules."""
 
     def find_spec(
         self,
@@ -48,7 +48,7 @@ class _PrefectTasksFinder:
         path: Any = None,
         target: Optional[types.ModuleType] = None,
     ) -> Any:
-        if fullname != _TARGET_MODULE:
+        if fullname not in _TARGET_MODULES:
             return None
         for finder in sys.meta_path:
             if finder is self:
@@ -82,5 +82,5 @@ def register_import_hook() -> None:
     global _registered
     if _registered:
         return
-    sys.meta_path.insert(0, _PrefectTasksFinder())
+    sys.meta_path.insert(0, _PrefectModuleFinder())
     _registered = True

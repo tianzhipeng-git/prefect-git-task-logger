@@ -5,8 +5,10 @@ import sys
 
 import pytest
 
+from prefect_git_task_logger import git_metadata
 from prefect_git_task_logger.git_metadata import (
     GitError,
+    GitMetadata,
     collect_git_metadata,
     find_repo_root,
 )
@@ -92,6 +94,51 @@ def test_repository_without_commits(tmp_path):
 def test_non_git_directory(tmp_path):
     assert find_repo_root(str(tmp_path)) is None
     assert collect_git_metadata([str(tmp_path)]) is None
+
+
+def test_file_search_path_never_raises(tmp_path):
+    file_path = tmp_path / "file.txt"
+    file_path.write_text("content")
+
+    assert collect_git_metadata([str(file_path)]) is None
+
+
+def test_transient_repo_probe_failure_is_not_cached(tmp_path, monkeypatch):
+    calls = 0
+
+    def run_git(args, cwd, timeout):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise GitError("git timed out")
+        return str(tmp_path)
+
+    expected = GitMetadata(repo_root=str(tmp_path), commit="abc")
+    monkeypatch.setattr(git_metadata, "_run_git", run_git)
+    monkeypatch.setattr(git_metadata, "_collect", lambda root, timeout: expected)
+
+    assert collect_git_metadata([str(tmp_path)]) is None
+    assert collect_git_metadata([str(tmp_path)]) is expected
+    assert calls == 2
+
+
+def test_definite_non_repo_probe_is_negatively_cached(tmp_path, monkeypatch):
+    calls = 0
+
+    def run_git(args, cwd, timeout):
+        nonlocal calls
+        calls += 1
+        raise GitError(
+            "not a repository",
+            returncode=128,
+            stderr="fatal: not a git repository (or any parent)",
+        )
+
+    monkeypatch.setattr(git_metadata, "_run_git", run_git)
+
+    assert collect_git_metadata([str(tmp_path)]) is None
+    assert collect_git_metadata([str(tmp_path)]) is None
+    assert calls == 1
 
 
 def test_missing_git_executable(repo, monkeypatch):

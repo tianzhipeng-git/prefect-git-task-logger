@@ -33,6 +33,17 @@ _cache_lock = threading.Lock()
 class GitError(RuntimeError):
     """Raised when a git command cannot be executed or fails."""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        returncode: Optional[int] = None,
+        stderr: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.returncode = returncode
+        self.stderr = stderr
+
 
 @dataclass(frozen=True)
 class GitMetadata:
@@ -70,16 +81,28 @@ def _run_git(
             cwd=cwd,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
         )
-    except FileNotFoundError as exc:
-        raise GitError("git executable not found") from exc
-    except subprocess.SubprocessError as exc:
+    except (subprocess.SubprocessError, OSError, UnicodeDecodeError) as exc:
         raise GitError(f"git {' '.join(args)} failed to run: {exc}") from exc
     if completed.returncode != 0:
         stderr = (completed.stderr or "").strip()
-        raise GitError(f"git {' '.join(args)} exited {completed.returncode}: {stderr}")
+        raise GitError(
+            f"git {' '.join(args)} exited {completed.returncode}: {stderr}",
+            returncode=completed.returncode,
+            stderr=stderr,
+        )
     return completed.stdout.strip()
+
+
+def _find_repo_root(
+    start_dir: str, timeout: float = DEFAULT_TIMEOUT_SECONDS
+) -> str:
+    return _run_git(
+        ["rev-parse", "--show-toplevel"], cwd=start_dir, timeout=timeout
+    )
 
 
 def find_repo_root(
@@ -87,10 +110,15 @@ def find_repo_root(
 ) -> Optional[str]:
     """Return the repository root containing ``start_dir`` or None."""
     try:
-        root = _run_git(["rev-parse", "--show-toplevel"], cwd=start_dir, timeout=timeout)
+        root = _find_repo_root(start_dir, timeout=timeout)
     except GitError:
         return None
     return root or None
+
+
+def _is_not_repository_error(exc: GitError) -> bool:
+    """Return whether git definitively reported that cwd is outside a repository."""
+    return exc.returncode == 128 and "not a git repository" in exc.stderr.lower()
 
 
 def _collect(root: str, timeout: float) -> GitMetadata:
@@ -143,14 +171,18 @@ def collect_git_metadata(
         with _cache_lock:
             if _negative_cache.get(path):
                 continue
-        found = find_repo_root(path, timeout=timeout)
+        try:
+            found = _find_repo_root(path, timeout=timeout) or None
+        except GitError as exc:
+            found = None
+            if _is_not_repository_error(exc):
+                with _cache_lock:
+                    _negative_cache[path] = True
+                    if len(_negative_cache) > _CACHE_MAX_ENTRIES:
+                        _negative_cache.pop(next(iter(_negative_cache)))
         if found:
             root = found
             break
-        with _cache_lock:
-            _negative_cache[path] = True
-            if len(_negative_cache) > _CACHE_MAX_ENTRIES:
-                _negative_cache.pop(next(iter(_negative_cache)))
 
     if root is None:
         return None

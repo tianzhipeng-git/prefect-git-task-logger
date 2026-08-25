@@ -8,6 +8,6 @@ itself, because it is imported very early during Python startup (via a
 ``.pth`` file in site-packages) in every Python process of the environment.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 __all__ = ["__version__"]

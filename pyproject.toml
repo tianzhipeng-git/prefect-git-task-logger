@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "prefect-git-task-logger"
-version = "0.1.0"
+version = "0.1.1"
 description = "Automatically log git metadata into every Prefect TaskRun without touching flow/task code"
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "Apache-2.0" }
 dependencies = [
-    "prefect>=3.8.0",
+    "prefect>=3.8.0,<3.9.0",
 ]
 
 [tool.hatch.build.targets.wheel]

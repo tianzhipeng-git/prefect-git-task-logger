@@ -1,6 +1,32 @@
-"""Instrumentation tests: idempotency, hook injection, version guard."""
+"""Instrumentation tests: activation, idempotency, hook injection, version guard."""
 
-import pytest
+import os
+import subprocess
+import sys
+
+
+def test_flows_only_import_installs_flow_hook():
+    code = """
+from prefect_git_task_logger._import_hook import register_import_hook
+register_import_hook()
+from prefect.flows import flow
+from prefect_git_task_logger.hooks import emit_git_metadata_flow
+
+@flow
+def taskless():
+    return 'done'
+
+assert emit_git_metadata_flow in taskless.on_running_hooks
+"""
+    env = os.environ.copy()
+    env["PREFECT_GIT_TASK_LOGGER_DISABLED"] = "1"
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_bootstrap_auto_installed_task_init():
@@ -77,24 +103,62 @@ def test_mapped_and_submitted_tasks_keep_hook():
     assert emit_git_metadata in sample.on_running_hooks
 
 
-def test_unsupported_version_warns(monkeypatch, capsys):
+def test_repeated_install_skips_version_warning(monkeypatch, capsys):
     import prefect
 
     from prefect_git_task_logger.instrumentation import install
 
     monkeypatch.setattr(prefect, "__version__", "99.99.99")
     monkeypatch.delenv("PREFECT_GIT_TASK_LOGGER_STRICT", raising=False)
-    install()  # already installed -> still exercises the version path
+    install()
     captured = capsys.readouterr()
-    assert "has not been tested with Prefect 99.99.99" in captured.err
+    assert captured.err == ""
 
 
-def test_strict_mode_refuses_unsupported_version(monkeypatch):
-    import prefect
+def test_version_support_window():
+    from prefect_git_task_logger.instrumentation import _version_supported
 
-    from prefect_git_task_logger.instrumentation import install
+    assert _version_supported("3.8.0")
+    assert _version_supported("3.8.99")
+    assert not _version_supported("3.9.0")
+    assert not _version_supported("4.0.0")
 
-    monkeypatch.setattr(prefect, "__version__", "99.99.99")
-    monkeypatch.setenv("PREFECT_GIT_TASK_LOGGER_STRICT", "1")
-    with pytest.raises(RuntimeError, match="refusing to patch"):
-        install()
+
+def test_unsupported_version_warns_without_strict_mode():
+    code = """
+import prefect
+prefect.__version__ = '99.99.99'
+from prefect_git_task_logger.instrumentation import install
+install()
+"""
+    env = os.environ.copy()
+    env["PREFECT_GIT_TASK_LOGGER_DISABLED"] = "1"
+    env.pop("PREFECT_GIT_TASK_LOGGER_STRICT", None)
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "has not been tested with Prefect 99.99.99" in result.stderr
+
+
+def test_strict_mode_refuses_unsupported_version():
+    code = """
+import prefect
+prefect.__version__ = '99.99.99'
+from prefect_git_task_logger.instrumentation import install
+install()
+"""
+    env = os.environ.copy()
+    env["PREFECT_GIT_TASK_LOGGER_DISABLED"] = "1"
+    env["PREFECT_GIT_TASK_LOGGER_STRICT"] = "1"
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert result.returncode != 0
+    assert "refusing to patch" in result.stderr
